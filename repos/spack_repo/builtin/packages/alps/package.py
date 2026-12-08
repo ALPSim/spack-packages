@@ -17,7 +17,7 @@ class Alps(CMakePackage):
     """
 
     homepage = "https://alps.comp-phys.org"
-    url = "https://github.com/ALPSim/ALPS/archive/refs/tags/v3.0.0.tar.gz"
+    url = "https://github.com/ALPSim/ALPS/archive/refs/tags/v3.1.0.tar.gz"
     git = "https://github.com/ALPSim/ALPS.git"
 
     maintainers("Ooolab", "egull", "Sinan81")
@@ -26,6 +26,7 @@ class Alps(CMakePackage):
     license("MIT", checked_by="egull")
 
     version("master", branch="master")
+    version("3.1.0", sha256="28075c2cab592aee336f87c36353e62f36a71584c70ce28d6c30b0d6dcff7ed2")
     version("3.0.0", sha256="ea44545afc570de7df8c01f093b769adf344f72579968b700e4e93df9eedb0ea")
     version(
         "2.3.4-beta.2",
@@ -34,6 +35,13 @@ class Alps(CMakePackage):
     version("2.3.3", sha256="73d8c9038d00c7f768f65474b2a657d5c49daf105ddfcaef7d16737500b5d02f")
 
     variant("mpi", default=True, description="Build with MPI support")
+    variant("openmp", default=False, when="@3.1:", description="Build with OpenMP support")
+    variant(
+        "nfft",
+        default=True,
+        when="@3.1:",
+        description="Use NFFT3 for CT-HYB-SEGMENT frequency measurements",
+    )
 
     depends_on("c", type="build")
     depends_on("cxx", type="build")
@@ -41,10 +49,15 @@ class Alps(CMakePackage):
 
     depends_on("cmake@3.18:", type="build")
     depends_on("cmake@3.22:", type="build", when="@3:")
+    depends_on("cmake@3.27:", type="build", when="@3.1:")
 
-    # --- Boost, two schemes ---
-    # @3: consumes an externally built (Spack) Boost via ALPS_USE_SYSTEM_BOOST.
-    # Spack's infinity-version ordering means that @master also satisfies @3:.
+    # --- Boost, three schemes ---
+    # @3.1: (and @master, by Spack's infinity-version ordering) only uses
+    # Boost headers and finds Boost through its CMake config package; no
+    # compiled Boost library is linked.
+    depends_on("boost@1.76:", type=("build", "link"), when="@3.1:")
+
+    # @3.0 consumes an externally built (Spack) Boost via ALPS_USE_SYSTEM_BOOST.
     # Compiled Boost with all required library components.
     # Minimum 1.69: boost::system became header-only in 1.69; ALPS_USE_SYSTEM_BOOST
     # omits it from the explicit link list, which is only valid for Boost >= 1.69.
@@ -53,15 +66,15 @@ class Alps(CMakePackage):
         "+filesystem+serialization+system+program_options"
         "+regex+thread+date_time+chrono+timer+iostreams+test+python",
         type=("build", "link"),
-        when="@3:",
+        when="@3.0",
     )
-    depends_on("boost+mpi", when="@3: +mpi")
-    depends_on("boost~mpi", when="@3: ~mpi")
+    depends_on("boost+mpi", when="@3.0 +mpi")
+    depends_on("boost~mpi", when="@3.0 ~mpi")
     # Boost >= 1.87 supports NumPy 2. Older Boost can auto-detect NumPy and
     # compile its incompatible NumPy module even when boost~numpy is requested.
-    requires("^boost@1.87:", when="@3: ^py-numpy@2:")
-    requires("^boost+numpy", when="@3: ^boost@1.87:")
-    requires("^boost+numpy", when="@3: ^boost@1.69:1.86 ^py-numpy@:1")
+    requires("^boost@1.87:", when="@3.0 ^py-numpy@2:")
+    requires("^boost+numpy", when="@3.0 ^boost@1.87:")
+    requires("^boost+numpy", when="@3.0 ^boost@1.69:1.86 ^py-numpy@:1")
 
     # Legacy 2.x releases compile Boost from a source tree staged as a resource;
     # this dependency only selects which source tarball resource is staged
@@ -69,23 +82,49 @@ class Alps(CMakePackage):
     # in that table.
     depends_on("boost@1.80:1.90", type="build", when="@:2.3.4")
 
-    depends_on("fftw")
+    # @3.1: only uses FFTW through NFFT
+    depends_on("fftw", when="@:3.0")
+    depends_on("fftw", when="+nfft")
+    depends_on("nfft", when="+nfft")
     # Keep the DAG truly serial for ~mpi: fftw defaults to +mpi, which would
     # otherwise pull in an MPI that ALPS's CMake then finds and links.
-    depends_on("fftw~mpi", when="~mpi")
+    depends_on("fftw~mpi", when="@:3.0 ~mpi")
+    depends_on("fftw~mpi", when="+nfft ~mpi")
     depends_on("blas")
     depends_on("lapack")
-    depends_on("python@3.9:", type=("build", "link", "run"))
-    depends_on("py-numpy", type=("build", "run"))
-    depends_on("py-scipy", type=("build", "run"))
-    depends_on("py-matplotlib", type=("build", "run"))
     depends_on("mpi", when="+mpi")
+    depends_on("llvm-openmp", when="+openmp %apple-clang")
     # Serial HDF5 even for +mpi: ALPS's CMakeLists warns "ALPS does not use
     # parallel HDF5. The standard version is preferred."
-    depends_on("hdf5~mpi+hl")
-    depends_on("zlib-api")
+    depends_on("hdf5~mpi")
+    depends_on("hdf5+hl", when="@:3.0")
+    depends_on("hdf5@1.10.5:", when="@3.1:")
+    depends_on("zlib-api", when="@:3.0")
 
-    extends("python")
+    # @3.1: the applications (MaxEnt) and the ALPS::aleav2 and ALPS::gf
+    # components need Eigen
+    depends_on("eigen@3.3:", when="@3.1:")
+    # Found as an installed package first; otherwise ALPS downloads it at
+    # configure time
+    depends_on("googletest@1.14:", type="test", when="@3.1:")
+
+    # @3.1: only supports LP64 BLAS/LAPACK with lowercase, trailing-underscore
+    # symbols
+    conflicts("^openblas+ilp64", when="@3.1:")
+    conflicts("^intel-oneapi-mkl+ilp64", when="@3.1:")
+    requires("^openblas symbol_suffix=none", when="@3.1: ^openblas")
+
+    # Up to 3.0 the Python bindings are built here. From 3.1 on, pyalps is a
+    # separate package (py-pyalps) built against this SDK; the SDK only
+    # installs the alps-xml script, which runs xsltproc.
+    depends_on("python@3.9:", type=("build", "link", "run"), when="@:3.0")
+    depends_on("py-numpy", type=("build", "run"), when="@:3.0")
+    depends_on("py-scipy", type=("build", "run"), when="@:3.0")
+    depends_on("py-matplotlib", type=("build", "run"), when="@:3.0")
+    depends_on("python@3:", type="run", when="@3.1:")
+    depends_on("libxslt", type="run", when="@3.1:")
+
+    extends("python", when="@:3.0")
 
     # Boost source tree for legacy 2.x releases, which build Boost themselves.
     # See https://github.com/ALPSim/ALPS/issues/6#issuecomment-2604912169
@@ -169,7 +208,69 @@ class Alps(CMakePackage):
                 "src/alps/numeric/matrix/matrix_element_iterator.hpp",
             )
 
+    def _bla_vendor(self):
+        """CMake BLA_VENDOR for the concretized BLAS/LAPACK, or None.
+
+        ALPS 3.1 finds BLAS/LAPACK with CMake's FindBLAS/FindLAPACK, which
+        cannot be handed an explicit library list. Without a vendor they may
+        pick up a host library (Accelerate on macOS, MKLROOT) instead of the
+        Spack-built provider.
+        """
+        blas = self.spec["blas"]
+        if self.spec["lapack"].name != blas.name:
+            return None
+        if blas.name == "openblas":
+            return "OpenBLAS"
+        if blas.name == "intel-oneapi-mkl":
+            return "Intel10_64lp_seq" if blas.satisfies("threads=none") else "Intel10_64lp"
+        if blas.name == "netlib-lapack":
+            return "Generic"
+        if blas.name == "apple-accelerate":
+            return "Apple"
+        return None
+
     def cmake_args(self):
+        if self.spec.satisfies("@3.1:"):
+            return self._cmake_args_sdk()
+        return self._cmake_args_legacy()
+
+    def _cmake_args_sdk(self):
+        """ALPS 3.1 and later: the CMake SDK build."""
+        args = [
+            self.define_from_variant("ALPS_ENABLE_MPI", "mpi"),
+            self.define_from_variant("ALPS_ENABLE_OPENMP", "openmp"),
+            self.define_from_variant("ALPS_ENABLE_NFFT", "nfft"),
+            self.define("ALPS_BUILD_APPLICATIONS", True),
+            self.define("ALPS_BUILD_TESTING", self.run_tests),
+            self.define("Boost_ROOT", self.spec["boost"].prefix),
+            self.define("HDF5_ROOT", self.spec["hdf5"].prefix),
+            # Optional tools that are only built when these happen to be
+            # found: keep the build independent of the host
+            self.define("CMAKE_DISABLE_FIND_PACKAGE_GSL", True),
+            self.define("CMAKE_DISABLE_FIND_PACKAGE_SQLite3", True),
+        ]
+
+        if self.spec.satisfies("+nfft"):
+            # ALPS's FindNFFT3 only searches NFFT3_DIR
+            args += [
+                self.define("NFFT3_DIR", self.spec["nfft"].prefix),
+                self.define("FFTW3_ROOT", self.spec["fftw"].prefix),
+            ]
+
+        vendor = self._bla_vendor()
+        if vendor:
+            args.append(self.define("BLA_VENDOR", vendor))
+
+        if self.spec.satisfies("+mpi"):
+            args += [
+                self.define("MPI_CXX_COMPILER", self.spec["mpi"].mpicxx),
+                self.define("MPI_C_COMPILER", self.spec["mpi"].mpicc),
+            ]
+
+        return args
+
+    def _cmake_args_legacy(self):
+        """ALPS 3.0 and the 2.x releases."""
         args = [
             # ALPS's cache variable is ALPS_ENABLE_MPI and defaults to ON,
             # so it must be set OFF explicitly for ~mpi
@@ -197,7 +298,7 @@ class Alps(CMakePackage):
                 self.define("MPI_C_COMPILER", self.spec["mpi"].mpicc),
             ]
 
-        if self.spec.satisfies("@3:"):
+        if self.spec.satisfies("@3.0"):
             # Consume the Spack-built Boost directly
             args += [
                 self.define("ALPS_USE_SYSTEM_BOOST", True),
@@ -231,6 +332,10 @@ class Alps(CMakePackage):
         return args
 
     def setup_build_environment(self, env):
+        if self.spec.satisfies("@3.1:"):
+            # The SDK build takes everything it needs from cmake_args
+            return
+
         # Python headers for ALPS C extension compilation
         env.append_path("CPLUS_INCLUDE_PATH", self.spec["python"].headers.directories[0])
 
@@ -242,7 +347,7 @@ class Alps(CMakePackage):
             if hasattr(self.spec["mpi"], "headers"):
                 env.append_path("CPLUS_INCLUDE_PATH", self.spec["mpi"].headers.directories[0])
 
-        if self.spec.satisfies("@3:"):
+        if self.spec.satisfies("@3.0"):
             # BOOST_ROOT as env var for FindBoost module-mode detection
             env.set("BOOST_ROOT", self.spec["boost"].prefix)
         else:
