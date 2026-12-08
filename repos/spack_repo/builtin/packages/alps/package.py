@@ -28,12 +28,22 @@ class Alps(CMakePackage):
 
     version("master", branch="master")
     version("3.1.0", sha256="28075c2cab592aee336f87c36353e62f36a71584c70ce28d6c30b0d6dcff7ed2")
-    version("3.0.0", sha256="ea44545afc570de7df8c01f093b769adf344f72579968b700e4e93df9eedb0ea")
+    # Releases before 3.1 are no longer maintained upstream
+    version(
+        "3.0.0",
+        sha256="ea44545afc570de7df8c01f093b769adf344f72579968b700e4e93df9eedb0ea",
+        deprecated=True,
+    )
     version(
         "2.3.4-beta.2",
         sha256="ca2e1307630e6fccac279ab7711036f7c6dee43c386fd6f24cfc77c86a3c7f1c",
+        deprecated=True,
     )
-    version("2.3.3", sha256="73d8c9038d00c7f768f65474b2a657d5c49daf105ddfcaef7d16737500b5d02f")
+    version(
+        "2.3.3",
+        sha256="73d8c9038d00c7f768f65474b2a657d5c49daf105ddfcaef7d16737500b5d02f",
+        deprecated=True,
+    )
 
     variant("mpi", default=True, description="Build with MPI support")
     variant(
