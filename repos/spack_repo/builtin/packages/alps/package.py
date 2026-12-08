@@ -124,6 +124,11 @@ class Alps(CMakePackage):
     # Found as an installed package first; otherwise ALPS downloads it at
     # configure time
     depends_on("googletest@1.14:", type="test", when="@3.1:")
+    # The application tests run Python scripts; the MaxEnt reference tests
+    # read HDF5 files with NumPy and h5py
+    depends_on("python@3.10:", type="test", when="@3.1:")
+    depends_on("py-numpy", type="test", when="@3.1:")
+    depends_on("py-h5py", type="test", when="@3.1:")
 
     # @3.1: only supports LP64 BLAS/LAPACK with lowercase, trailing-underscore
     # symbols
@@ -245,10 +250,8 @@ class Alps(CMakePackage):
     def _bla_vendor(self):
         """CMake BLA_VENDOR for the concretized BLAS/LAPACK, or None.
 
-        ALPS 3.1 finds BLAS/LAPACK with CMake's FindBLAS/FindLAPACK, which
-        cannot be handed an explicit library list. Without a vendor they may
-        pick up a host library (Accelerate on macOS, MKLROOT) instead of the
-        Spack-built provider.
+        ALPS 3.1 finds BLAS/LAPACK with CMake's FindBLAS/FindLAPACK and
+        records the vendor in ALPSConfig.cmake for projects that use the SDK.
         """
         blas = self.spec["blas"]
         if self.spec["lapack"].name != blas.name:
@@ -277,6 +280,11 @@ class Alps(CMakePackage):
         args = [
             self.define("Boost_ROOT", self.spec["boost"].prefix),
             self.define("HDF5_ROOT", self.spec["hdf5"].prefix),
+            # FindBLAS/FindLAPACK use these as given. Without them, a provider
+            # that _bla_vendor does not know lets CMake pick up a host library
+            # (Accelerate on macOS, MKLROOT) instead of the Spack-built one.
+            self.define("BLAS_LIBRARIES", self.spec["blas"].libs.joined(";")),
+            self.define("LAPACK_LIBRARIES", self.spec["lapack"].libs.joined(";")),
         ]
         vendor = self._bla_vendor()
         if vendor:
