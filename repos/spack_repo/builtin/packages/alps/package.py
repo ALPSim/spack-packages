@@ -155,6 +155,9 @@ class Alps(CMakePackage):
     # cannot differ in version.
     with when("+python"):
         extends("python")
+        # GCC's -flto=auto (nanobind's default) runs make, which must read
+        # the FIFO jobserver Spack exports (GNU make 4.4+)
+        depends_on("gmake@4.4:", type="build")
         depends_on("python@3.10:", type=("build", "link", "run"))
         depends_on("py-pip", type="build")
         depends_on("py-scikit-build-core@1: +pyproject", type="build")
