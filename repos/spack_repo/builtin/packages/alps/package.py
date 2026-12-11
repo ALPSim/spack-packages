@@ -5,6 +5,7 @@
 import os
 
 from spack_repo.builtin.build_systems.cmake import CMakePackage
+from spack_repo.builtin.build_systems.python import PythonPipBuilder
 
 from spack.package import *
 
@@ -27,14 +28,30 @@ class Alps(CMakePackage):
 
     version("master", branch="master")
     version("3.1.0", sha256="28075c2cab592aee336f87c36353e62f36a71584c70ce28d6c30b0d6dcff7ed2")
-    version("3.0.0", sha256="ea44545afc570de7df8c01f093b769adf344f72579968b700e4e93df9eedb0ea")
+    # Releases before 3.1 are no longer maintained upstream
+    version(
+        "3.0.0",
+        sha256="ea44545afc570de7df8c01f093b769adf344f72579968b700e4e93df9eedb0ea",
+        deprecated=True,
+    )
     version(
         "2.3.4-beta.2",
         sha256="ca2e1307630e6fccac279ab7711036f7c6dee43c386fd6f24cfc77c86a3c7f1c",
+        deprecated=True,
     )
-    version("2.3.3", sha256="73d8c9038d00c7f768f65474b2a657d5c49daf105ddfcaef7d16737500b5d02f")
+    version(
+        "2.3.3",
+        sha256="73d8c9038d00c7f768f65474b2a657d5c49daf105ddfcaef7d16737500b5d02f",
+        deprecated=True,
+    )
 
     variant("mpi", default=True, description="Build with MPI support")
+    variant(
+        "python",
+        default=True,
+        when="@3.1:",
+        description="Build and install the pyalps Python package",
+    )
     variant("openmp", default=False, when="@3.1:", description="Build with OpenMP support")
     variant(
         "nfft",
@@ -45,7 +62,7 @@ class Alps(CMakePackage):
 
     depends_on("c", type="build")
     depends_on("cxx", type="build")
-    # No fortran: ALPS_BUILD_FORTRAN defaults OFF and is not enabled here
+    # No Fortran: 3.1 builds only C and C++, older releases leave ALPS_BUILD_FORTRAN off
 
     depends_on("cmake@3.18:", type="build")
     depends_on("cmake@3.22:", type="build", when="@3:")
@@ -86,16 +103,14 @@ class Alps(CMakePackage):
     depends_on("fftw", when="@:3.0")
     depends_on("fftw", when="+nfft")
     depends_on("nfft", when="+nfft")
-    # Keep the DAG truly serial for ~mpi: fftw defaults to +mpi, which would
-    # otherwise pull in an MPI that ALPS's CMake then finds and links.
+    # fftw defaults to +mpi; keep MPI out of ~mpi builds altogether
     depends_on("fftw~mpi", when="@:3.0 ~mpi")
     depends_on("fftw~mpi", when="+nfft ~mpi")
     depends_on("blas")
     depends_on("lapack")
     depends_on("mpi", when="+mpi")
     depends_on("llvm-openmp", when="+openmp %apple-clang")
-    # Serial HDF5 even for +mpi: ALPS's CMakeLists warns "ALPS does not use
-    # parallel HDF5. The standard version is preferred."
+    # Serial HDF5: 3.1 refuses parallel HDF5 without MPI, older releases never use it
     depends_on("hdf5~mpi")
     depends_on("hdf5+hl", when="@:3.0")
     depends_on("hdf5@1.10.5:", when="@3.1:")
@@ -107,6 +122,11 @@ class Alps(CMakePackage):
     # Found as an installed package first; otherwise ALPS downloads it at
     # configure time
     depends_on("googletest@1.14:", type="test", when="@3.1:")
+    # The application tests run Python scripts; the MaxEnt reference tests
+    # read HDF5 files with NumPy and h5py
+    depends_on("python@3.10:", type="test", when="@3.1:")
+    depends_on("py-numpy", type="test", when="@3.1:")
+    depends_on("py-h5py", type="test", when="@3.1:")
 
     # @3.1: only supports LP64 BLAS/LAPACK with lowercase, trailing-underscore
     # symbols
@@ -114,17 +134,37 @@ class Alps(CMakePackage):
     conflicts("^intel-oneapi-mkl+ilp64", when="@3.1:")
     requires("^openblas symbol_suffix=none", when="@3.1: ^openblas")
 
-    # Up to 3.0 the Python bindings are built here. From 3.1 on, pyalps is a
-    # separate package (py-pyalps) built against this SDK; the SDK only
-    # installs the alps-xml script, which runs xsltproc.
+    # Up to 3.0 the Python bindings are built by ALPS's own CMake project.
     depends_on("python@3.9:", type=("build", "link", "run"), when="@:3.0")
     depends_on("py-numpy", type=("build", "run"), when="@:3.0")
     depends_on("py-scipy", type=("build", "run"), when="@:3.0")
     depends_on("py-matplotlib", type=("build", "run"), when="@:3.0")
+    extends("python", when="@:3.0")
+
+    # From 3.1 on the SDK itself only installs the alps-xml script, which
+    # runs xsltproc.
     depends_on("python@3:", type="run", when="@3.1:")
     depends_on("libxslt", type="run", when="@3.1:")
 
-    extends("python", when="@:3.0")
+    # From 3.1 on pyalps is a separate scikit-build-core project in
+    # python/pyalps, built against the installed SDK of exactly the same
+    # version. It is installed into the same prefix after the SDK, so that
+    # "spack install alps" keeps providing the Python package and the two
+    # cannot differ in version.
+    with when("+python"):
+        extends("python")
+        # GCC's -flto=auto (nanobind's default) runs make, which must read
+        # the FIFO jobserver Spack exports (GNU make 4.4+)
+        depends_on("gmake@4.4:", type="build")
+        depends_on("python@3.10:", type=("build", "link", "run"))
+        depends_on("py-pip", type="build")
+        depends_on("py-scikit-build-core@1:", type="build")
+        # Pinned exactly upstream: downstream extensions share nanobind's internals ABI
+        depends_on("py-nanobind@2.15.0", type="build")
+        depends_on("py-numpy@1.26:", type=("build", "run"))
+        depends_on("py-scipy@1.13:", type=("build", "run"))
+        depends_on("py-matplotlib@3.8:", type=("build", "run"))
+        depends_on("py-lxml@5:", type=("build", "run"))
 
     # Boost source tree for legacy 2.x releases, which build Boost themselves.
     # See https://github.com/ALPSim/ALPS/issues/6#issuecomment-2604912169
@@ -211,10 +251,8 @@ class Alps(CMakePackage):
     def _bla_vendor(self):
         """CMake BLA_VENDOR for the concretized BLAS/LAPACK, or None.
 
-        ALPS 3.1 finds BLAS/LAPACK with CMake's FindBLAS/FindLAPACK, which
-        cannot be handed an explicit library list. Without a vendor they may
-        pick up a host library (Accelerate on macOS, MKLROOT) instead of the
-        Spack-built provider.
+        ALPS 3.1 finds BLAS/LAPACK with CMake's FindBLAS/FindLAPACK and
+        records the vendor in ALPSConfig.cmake for projects that use the SDK.
         """
         blas = self.spec["blas"]
         if self.spec["lapack"].name != blas.name:
@@ -234,40 +272,52 @@ class Alps(CMakePackage):
             return self._cmake_args_sdk()
         return self._cmake_args_legacy()
 
+    def _dependency_args(self):
+        """Dependencies that the pyalps build looks up again through
+        ALPSConfig.cmake: both builds get the concretized libraries.
+        """
+        args = [
+            # Only matter for "spack install --dirty": a BOOST_ROOT or HDF5_ROOT
+            # left in the user's environment (modules, conda) would otherwise win
+            self.define("Boost_ROOT", self.spec["boost"].prefix),
+            self.define("HDF5_ROOT", self.spec["hdf5"].prefix),
+            # FindBLAS/FindLAPACK use these as given. Without them, a provider
+            # that _bla_vendor does not know lets CMake pick up a host library
+            # (Accelerate on macOS, MKLROOT) instead of the Spack-built one.
+            self.define("BLAS_LIBRARIES", self.spec["blas"].libs.joined(";")),
+            self.define("LAPACK_LIBRARIES", self.spec["lapack"].libs.joined(";")),
+        ]
+        vendor = self._bla_vendor()
+        if vendor:
+            args.append(self.define("BLA_VENDOR", vendor))
+        return args
+
     def _cmake_args_sdk(self):
         """ALPS 3.1 and later: the CMake SDK build."""
         args = [
             self.define_from_variant("ALPS_ENABLE_MPI", "mpi"),
             self.define_from_variant("ALPS_ENABLE_OPENMP", "openmp"),
             self.define_from_variant("ALPS_ENABLE_NFFT", "nfft"),
-            self.define("ALPS_BUILD_APPLICATIONS", True),
             self.define("ALPS_BUILD_TESTING", self.run_tests),
-            self.define("Boost_ROOT", self.spec["boost"].prefix),
-            self.define("HDF5_ROOT", self.spec["hdf5"].prefix),
             # Optional tools that are only built when these happen to be
             # found: keep the build independent of the host
             self.define("CMAKE_DISABLE_FIND_PACKAGE_GSL", True),
             self.define("CMAKE_DISABLE_FIND_PACKAGE_SQLite3", True),
         ]
-
-        if self.spec.satisfies("+nfft"):
-            # ALPS's FindNFFT3 only searches NFFT3_DIR
-            args += [
-                self.define("NFFT3_DIR", self.spec["nfft"].prefix),
-                self.define("FFTW3_ROOT", self.spec["fftw"].prefix),
-            ]
-
-        vendor = self._bla_vendor()
-        if vendor:
-            args.append(self.define("BLA_VENDOR", vendor))
-
-        if self.spec.satisfies("+mpi"):
-            args += [
-                self.define("MPI_CXX_COMPILER", self.spec["mpi"].mpicxx),
-                self.define("MPI_C_COMPILER", self.spec["mpi"].mpicc),
-            ]
+        args += self._dependency_args()
 
         return args
+
+    @run_after("install", when="+python")
+    def install_pyalps(self):
+        # pyproject.toml maps this to the ALPS CMake package directory
+        os.environ["ALPS_DIR"] = join_path(self.prefix.share, "alps")
+        # The applications are already in prefix.bin; don't copy them, and
+        # their entry points, into the Python package as well
+        os.environ["PYALPS_BUNDLE_APPLICATIONS"] = "OFF"
+        os.environ["CMAKE_ARGS"] = " ".join(self._dependency_args())
+        with working_dir(join_path(self.stage.source_path, "python", "pyalps")):
+            pip(*PythonPipBuilder.std_args(), f"--prefix={self.prefix}", ".")
 
     def _cmake_args_legacy(self):
         """ALPS 3.0 and the 2.x releases."""
