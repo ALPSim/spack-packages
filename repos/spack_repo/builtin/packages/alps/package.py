@@ -62,7 +62,7 @@ class Alps(CMakePackage):
 
     depends_on("c", type="build")
     depends_on("cxx", type="build")
-    # No fortran: ALPS_BUILD_FORTRAN defaults OFF and is not enabled here
+    # No Fortran: 3.1 builds only C and C++, older releases leave ALPS_BUILD_FORTRAN off
 
     depends_on("cmake@3.18:", type="build")
     depends_on("cmake@3.22:", type="build", when="@3:")
@@ -103,16 +103,14 @@ class Alps(CMakePackage):
     depends_on("fftw", when="@:3.0")
     depends_on("fftw", when="+nfft")
     depends_on("nfft", when="+nfft")
-    # Keep the DAG truly serial for ~mpi: fftw defaults to +mpi, which would
-    # otherwise pull in an MPI that ALPS's CMake then finds and links.
+    # fftw defaults to +mpi; keep MPI out of ~mpi builds altogether
     depends_on("fftw~mpi", when="@:3.0 ~mpi")
     depends_on("fftw~mpi", when="+nfft ~mpi")
     depends_on("blas")
     depends_on("lapack")
     depends_on("mpi", when="+mpi")
     depends_on("llvm-openmp", when="+openmp %apple-clang")
-    # Serial HDF5 even for +mpi: ALPS's CMakeLists warns "ALPS does not use
-    # parallel HDF5. The standard version is preferred."
+    # Serial HDF5: 3.1 refuses parallel HDF5 without MPI, older releases never use it
     depends_on("hdf5~mpi")
     depends_on("hdf5+hl", when="@:3.0")
     depends_on("hdf5@1.10.5:", when="@3.1:")
@@ -160,7 +158,7 @@ class Alps(CMakePackage):
         depends_on("gmake@4.4:", type="build")
         depends_on("python@3.10:", type=("build", "link", "run"))
         depends_on("py-pip", type="build")
-        depends_on("py-scikit-build-core@1: +pyproject", type="build")
+        depends_on("py-scikit-build-core@1:", type="build")
         # Pinned exactly upstream: downstream extensions share nanobind's internals ABI
         depends_on("py-nanobind@2.15.0", type="build")
         depends_on("py-numpy@1.26:", type=("build", "run"))
@@ -275,12 +273,12 @@ class Alps(CMakePackage):
         return self._cmake_args_legacy()
 
     def _dependency_args(self):
-        """Where to find the dependencies that ALPSConfig.cmake looks up again.
-
-        Shared by the SDK build and the pyalps build, so that both link the
-        same libraries.
+        """Dependencies that the pyalps build looks up again through
+        ALPSConfig.cmake: both builds get the concretized libraries.
         """
         args = [
+            # Only matter for "spack install --dirty": a BOOST_ROOT or HDF5_ROOT
+            # left in the user's environment (modules, conda) would otherwise win
             self.define("Boost_ROOT", self.spec["boost"].prefix),
             self.define("HDF5_ROOT", self.spec["hdf5"].prefix),
             # FindBLAS/FindLAPACK use these as given. Without them, a provider
@@ -300,7 +298,6 @@ class Alps(CMakePackage):
             self.define_from_variant("ALPS_ENABLE_MPI", "mpi"),
             self.define_from_variant("ALPS_ENABLE_OPENMP", "openmp"),
             self.define_from_variant("ALPS_ENABLE_NFFT", "nfft"),
-            self.define("ALPS_BUILD_APPLICATIONS", True),
             self.define("ALPS_BUILD_TESTING", self.run_tests),
             # Optional tools that are only built when these happen to be
             # found: keep the build independent of the host
@@ -309,22 +306,9 @@ class Alps(CMakePackage):
         ]
         args += self._dependency_args()
 
-        if self.spec.satisfies("+nfft"):
-            # ALPS's FindNFFT3 only searches NFFT3_DIR
-            args += [
-                self.define("NFFT3_DIR", self.spec["nfft"].prefix),
-                self.define("FFTW3_ROOT", self.spec["fftw"].prefix),
-            ]
-
-        if self.spec.satisfies("+mpi"):
-            args += [
-                self.define("MPI_CXX_COMPILER", self.spec["mpi"].mpicxx),
-                self.define("MPI_C_COMPILER", self.spec["mpi"].mpicc),
-            ]
-
         return args
 
-    @run_after("install", when="@3.1: +python")
+    @run_after("install", when="+python")
     def install_pyalps(self):
         # pyproject.toml maps this to the ALPS CMake package directory
         os.environ["ALPS_DIR"] = join_path(self.prefix.share, "alps")
@@ -332,7 +316,6 @@ class Alps(CMakePackage):
         # their entry points, into the Python package as well
         os.environ["PYALPS_BUNDLE_APPLICATIONS"] = "OFF"
         os.environ["CMAKE_ARGS"] = " ".join(self._dependency_args())
-        os.environ["CMAKE_BUILD_PARALLEL_LEVEL"] = str(make_jobs)
         with working_dir(join_path(self.stage.source_path, "python", "pyalps")):
             pip(*PythonPipBuilder.std_args(), f"--prefix={self.prefix}", ".")
 
